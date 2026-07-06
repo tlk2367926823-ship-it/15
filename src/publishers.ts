@@ -26,7 +26,25 @@ function getXhsScheme(payload: PublishPayload) {
   return isVideo ? "xhsdiscover://post_video_album/" : "xhsdiscover://post/";
 }
 
-function getXhsAndroidIntent(payload: PublishPayload) {
+function getXhsTextNoteScheme() {
+  return "xhsdiscover://post_note/";
+}
+
+function getXhsHomeScheme() {
+  return "xhsdiscover://home";
+}
+
+function getXhsAndroidIntent(payload: PublishPayload, target: "album" | "note" | "home") {
+  if (target === "home") {
+    const fallback = encodeURIComponent("https://www.xiaohongshu.com");
+    return `intent://home#Intent;scheme=xhsdiscover;package=com.xingin.xhs;S.browser_fallback_url=${fallback};end`;
+  }
+
+  if (target === "note") {
+    const fallback = encodeURIComponent("https://www.xiaohongshu.com");
+    return `intent://post_note/#Intent;scheme=xhsdiscover;package=com.xingin.xhs;S.browser_fallback_url=${fallback};end`;
+  }
+
   const isVideo = payload.assets.some((asset) => /\.(mp4|mov|m4v|webm)(\?.*)?$/i.test(asset));
   const path = isVideo ? "post_video_album/" : "post/";
   const fallback = encodeURIComponent("https://www.xiaohongshu.com");
@@ -72,8 +90,16 @@ export class CopyPublisher implements Publisher {
 }
 
 export class DeeplinkPublisher implements Publisher {
+  constructor(private target: "album" | "note" | "home" = "album") {}
+
   async publish(payload: PublishPayload): Promise<PublishResult> {
-    const appUrl = isAndroid() ? getXhsAndroidIntent(payload) : getXhsScheme(payload);
+    const appUrl = isAndroid()
+      ? getXhsAndroidIntent(payload, this.target)
+      : this.target === "home"
+        ? getXhsHomeScheme()
+        : this.target === "note"
+          ? getXhsTextNoteScheme()
+          : getXhsScheme(payload);
 
     let shouldFallback = true;
     const cancelFallback = () => {
@@ -108,9 +134,14 @@ export class DeeplinkPublisher implements Publisher {
     return {
       success: true,
       mode: "deeplink",
-      message: isAndroid()
-        ? "文案已复制，正在打开小红书发布入口"
-        : "正在尝试打开 iPhone 小红书发布入口",
+      message:
+        this.target === "home"
+          ? "文案已复制，正在打开小红书"
+          : this.target === "note"
+          ? "文案已复制，正在打开小红书文字发布界面"
+          : isAndroid()
+            ? "文案已复制，正在打开小红书发布入口"
+            : "正在尝试打开 iPhone 小红书发布入口",
     };
   }
 }

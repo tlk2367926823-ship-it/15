@@ -1,7 +1,7 @@
 ﻿import { Check, ChevronRight, Clipboard, Gift, Loader2, RefreshCw, Send, Share2, Sparkles, Wand2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { activityConfig, getSourceLabel } from "./activityConfig";
-import { clearShareState, createClaimCode, loadSavedShareState, saveShareState } from "./localState";
+import { clearShareState, createClaimCode, saveShareState } from "./localState";
 import { mockAssets, selectAsset } from "./mockAssets";
 import { CopyPublisher, DeeplinkPublisher, MockPublisher, NativeSharePublisher } from "./publishers";
 import { generateShareDraft } from "./qwen";
@@ -14,6 +14,8 @@ function isWechatBrowser() {
 }
 
 function isAndroidBrowser() {
+  const previewMode = new URLSearchParams(window.location.search).get("preview");
+  if (previewMode === "android") return true;
   return /Android/i.test(navigator.userAgent);
 }
 
@@ -40,18 +42,21 @@ export default function App() {
   const campaign = useCampaign();
   const isWechat = useMemo(() => isWechatBrowser(), []);
   const isAndroid = useMemo(() => isAndroidBrowser(), []);
-  const savedState = useMemo(() => loadSavedShareState(), []);
-  const [step, setStep] = useState<AppStep>(savedState.draft ? "result" : "intro");
-  const [draft, setDraft] = useState<ShareDraft | null>(savedState.draft);
-  const [asset, setAsset] = useState<MockAsset>(savedState.asset || mockAssets[0]);
+  const [step, setStep] = useState<AppStep>("intro");
+  const [draft, setDraft] = useState<ShareDraft | null>(null);
+  const [asset, setAsset] = useState<MockAsset>(mockAssets[0]);
   const [assetCursor, setAssetCursor] = useState(0);
   const [loadingIndex, setLoadingIndex] = useState(0);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const [published, setPublished] = useState(Boolean(savedState.claimCode));
+  const [published, setPublished] = useState(false);
   const [publishMessage, setPublishMessage] = useState("");
-  const [claimCode, setClaimCode] = useState(savedState.claimCode);
-  const [publishedAt, setPublishedAt] = useState(savedState.publishedAt);
+  const [claimCode, setClaimCode] = useState("");
+  const [publishedAt, setPublishedAt] = useState("");
+
+  useEffect(() => {
+    clearShareState();
+  }, []);
 
   async function handleGenerate() {
     setStep("generating");
@@ -127,15 +132,50 @@ export default function App() {
       await new CopyPublisher().publish(payload);
       setCopied(true);
       downloadCurrentAsset();
-      const deeplinkResult = await new DeeplinkPublisher().publish(payload);
+      const deeplinkResult = await new DeeplinkPublisher("home").publish(payload);
       setPublishMessage(
         deeplinkResult.success
-          ? "文案已复制，图片已开始保存。正在打开小红书，请选择刚保存的图片，进入编辑页后粘贴文案。"
+          ? "文案已复制，图片已开始保存。正在打开小红书，请点击底部 + 发布。"
           : "文案已复制，图片已开始保存。请在浏览器打开活动页后继续跳转小红书。",
       );
+      window.setTimeout(async () => {
+        if (document.visibilityState === "visible") {
+          await new DeeplinkPublisher().publish(payload);
+          setPublishMessage("文案已复制。正在尝试打开小红书发布入口；如果仍未跳转，会尝试系统分享带图。");
+
+          window.setTimeout(async () => {
+            if (document.visibilityState === "visible") {
+              try {
+                const shareResult = await new NativeSharePublisher().publish(payload);
+                setPublishMessage(
+                  shareResult.success
+                    ? "文案已复制，已调起系统分享。请选择小红书继续发布。"
+                    : "文案已复制。如果发布入口打不开，请手动打开小红书点底部 + 发布。",
+                );
+              } catch {
+                setPublishMessage("文案已复制。如果发布入口打不开，请手动打开小红书点底部 + 发布。");
+              }
+            }
+          }, 1800);
+        }
+      }, 2200);
     } catch {
       setPublishMessage("图片已开始保存。如文案没有自动复制，请先点“复制小红书文案”，再打开小红书发布。");
     }
+  }
+
+  async function openTextNoteFallback() {
+    if (!draft) return;
+    const payload = {
+      title: draft.title,
+      body: draft.body,
+      tags: draft.tags,
+      assets: [asset.url],
+    };
+    await new CopyPublisher().publish(payload);
+    setCopied(true);
+    await new DeeplinkPublisher("note").publish(payload);
+    setPublishMessage("文案已复制，正在打开小红书文字发布界面。进入后直接粘贴文案即可。");
   }
 
   async function nativeShareToRedbook() {
@@ -322,10 +362,16 @@ export default function App() {
               <img src={asset.url} alt={asset.title} />
               <div className="asset-caption">
                 <span>{asset.title}</span>
-                <button onClick={switchAsset}>
-                  <RefreshCw size={15} />
-                  换一组
-                </button>
+                <div className="asset-actions">
+                  <button onClick={downloadCurrentAsset}>
+                    <Sparkles size={15} />
+                    保存图片
+                  </button>
+                  <button onClick={switchAsset}>
+                    <RefreshCw size={15} />
+                    换一组
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -361,10 +407,10 @@ export default function App() {
           <section className="screen publish-screen">
             <div className="publish-hero">
               {isAndroid ? <Send size={30} /> : <Share2 size={30} />}
-              <h2>{isAndroid ? "安卓保存素材并打开小红书" : "手机端一键分享到小红书"}</h2>
+              <h2>{isAndroid ? "安卓一键打开小红书" : "手机端一键分享到小红书"}</h2>
               <p>
                 {isAndroid
-                  ? "会自动复制文案并保存图片，然后打开小红书发布入口。选择刚保存的图片后，粘贴文案即可发布。"
+                  ? "点击后自动复制文案、保存图片，并直接打开小红书。进入后点底部 + 发布。"
                   : "客户试用时请用手机打开活动页。优先使用系统分享；也可以直接尝试打开小红书 App 的发布入口。"}
               </p>
             </div>
@@ -372,7 +418,7 @@ export default function App() {
             <div className="publish-steps">
               <button className="recommended-step" onClick={recommendedPublish}>
                 {isAndroid ? <Send size={20} /> : <Share2 size={20} />}
-                <span>{isAndroid ? "保存图片并打开小红书" : "手机一键分享到小红书"}</span>
+                <span>{isAndroid ? "一键打开小红书发布" : "手机一键分享到小红书"}</span>
                 <ChevronRight size={18} />
               </button>
               <button onClick={copyDraft}>
@@ -390,6 +436,13 @@ export default function App() {
                 <span>{isAndroid ? "重新保存并打开小红书" : "打开小红书 App 发布入口"}</span>
                 <ChevronRight size={18} />
               </button>
+              {isAndroid && (
+                <button onClick={openTextNoteFallback}>
+                  <Clipboard size={20} />
+                  <span>照片不可用时打开文字发布</span>
+                  <ChevronRight size={18} />
+                </button>
+              )}
             </div>
 
             {publishMessage && <div className="publish-message">{publishMessage}</div>}
